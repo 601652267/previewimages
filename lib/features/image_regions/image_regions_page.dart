@@ -2,10 +2,13 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:path/path.dart' as p;
 
 import '../../core/platform/history_folder_access.dart';
 import '../../core/services/image_directory_service.dart';
 import '../../core/utils/file_paths.dart';
+import '../conversion/conversion_batch.dart';
+import '../conversion/webp_conversion_page.dart';
 import '../folder_picker/mixins/folder_selection_mixin.dart';
 import '../history/models/preview_history_entry.dart';
 import '../history/models/preview_history_region.dart';
@@ -367,6 +370,59 @@ class _ImageRegionsPageState extends State<ImageRegionsPage>
     _recordHistory();
   }
 
+  Future<void> _openConversion() async {
+    final outputs = <ConversionItem>[];
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => WebpConversionPage(onOutput: outputs.addAll),
+      ),
+    );
+    if (!mounted || outputs.isEmpty) return;
+    final affectedFolders =
+        outputs.map((item) => item.source.parent.path).toSet();
+    final replacements = {
+      for (final item in outputs)
+        if (item.status == ConversionStatus.replaced)
+          item.source.path: p.basename(item.destination.path)
+    };
+    for (final region in _regions.toList()) {
+      final folder = region.folderPath;
+      if (folder == null || region.isLoading) continue;
+      try {
+        final resolved = await Directory(folder).resolveSymbolicLinks();
+        if (!affectedFolders.contains(resolved)) continue;
+        final images = await ImageDirectoryService.listImages(folder);
+        if (!mounted) return;
+        if (!_regions.contains(region) ||
+            region.folderPath != folder ||
+            region.isLoading) {
+          continue;
+        }
+        final previous = region.images.isEmpty
+            ? null
+            : p.basename(region.images[region.currentIndex].path);
+        var index =
+            images.indexWhere((file) => p.basename(file.path) == previous);
+        if (index < 0 && previous != null) {
+          index = images.indexWhere((file) =>
+              p.basename(file.path) ==
+              replacements[p.join(resolved, previous)]);
+        }
+        setState(() {
+          region
+            ..images = images
+            ..currentIndex = index < 0 ? 0 : index
+            ..message = images.isEmpty ? '没有找到图片' : null
+            ..revision = region.revision + 1;
+        });
+      } on FileSystemException {
+        if (!mounted) return;
+        showHistoryError('转换完成，无法重新读取图片目录：$folder');
+      }
+    }
+    if (mounted) _recordHistory();
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -381,6 +437,7 @@ class _ImageRegionsPageState extends State<ImageRegionsPage>
             onDecrement: _decrementRegionCount,
             onIncrement: _incrementRegionCount,
             onOpenHistory: _isRestoring ? null : _openHistory,
+            onOpenConversion: _openConversion,
             showProgress: _showProgress,
             onToggleProgress: () {
               setState(() => _showProgress = !_showProgress);

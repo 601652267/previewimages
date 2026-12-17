@@ -20,6 +20,14 @@ function Invoke-Flutter {
     }
 }
 
+function Get-VerifiedWebpFile {
+    param([string] $Url, [string] $Destination, [string] $Sha256)
+    Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination
+    if ((Get-FileHash -LiteralPath $Destination -Algorithm SHA256).Hash -ne $Sha256) {
+        throw "WebP download failed its SHA-256 check: $Destination"
+    }
+}
+
 $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
 if (-not (Test-Path -LiteralPath $vswhere)) {
     throw 'Install Visual Studio 2022 with the Desktop development with C++ workload. See WINDOWS_BUILD.md.'
@@ -30,6 +38,8 @@ if ([string]::IsNullOrWhiteSpace($visualStudioPath)) {
     throw 'Visual Studio 2022 C++ tools are missing. Install the Desktop development with C++ workload.'
 }
 
+$webpTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("previewimages-webp-" + [guid]::NewGuid())
+$previousCwebp = $env:PREVIEWIMAGES_TEST_CWEBP
 Push-Location $projectRoot
 try {
     # On a fresh SDK, the first command also bootstraps the Flutter tool and
@@ -46,6 +56,14 @@ try {
 
     Invoke-Flutter -FlutterArguments @('pub', 'get')
     Invoke-Flutter -FlutterArguments @('analyze', '--no-pub')
+
+    New-Item -ItemType Directory -Path $webpTemp | Out-Null
+    $webpZip = Join-Path $webpTemp 'webp.zip'
+    Get-VerifiedWebpFile 'https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-1.6.0-windows-x64.zip' $webpZip '48886f506b21f62e4661f0f4cbfca19800897c385128e8902542d29a950c93f1'
+    Expand-Archive -LiteralPath $webpZip -DestinationPath $webpTemp
+    $webpRoot = Join-Path $webpTemp 'libwebp-1.6.0-windows-x64'
+    $webpEncoder = Join-Path $webpRoot 'bin\cwebp.exe'
+    $env:PREVIEWIMAGES_TEST_CWEBP = $webpEncoder
     Invoke-Flutter -FlutterArguments @('test', '--no-pub')
     Invoke-Flutter -FlutterArguments @('build', 'windows', '--release', '--no-pub')
 
@@ -67,6 +85,12 @@ try {
     }
     New-Item -ItemType Directory -Path $packageDirectory -Force | Out-Null
     Copy-Item -Path (Join-Path $releaseDirectory '*') -Destination $packageDirectory -Recurse -Force
+
+    $webpDirectory = Join-Path $packageDirectory 'webp'
+    New-Item -ItemType Directory -Path $webpDirectory | Out-Null
+    Copy-Item -LiteralPath $webpEncoder -Destination $webpDirectory
+    Get-VerifiedWebpFile 'https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/COPYING' (Join-Path $webpDirectory 'COPYING') '5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf'
+    Get-VerifiedWebpFile 'https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/PATENTS' (Join-Path $webpDirectory 'PATENTS') 'cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c'
 
     # Bundle the Visual C++ runtime for computers without Visual Studio installed.
     $redistRoot = Join-Path $visualStudioPath 'VC\Redist\MSVC'
@@ -96,7 +120,11 @@ try {
 Preview Images for Windows x64
 
 Extract the entire ZIP, then double-click previewimages.exe.
-Keep the DLL files and data folder beside the executable.
+Keep the DLL files and the data and webp folders beside the executable.
+
+Convert recursively scans selected folders for static PNG and JPEG images.
+Review the sizes first. Lossless replacement recycles originals after
+verification; lossy export keeps originals. Outputs must be smaller.
 
 History automatically saves up to 30 preview arrangements, including
 folder paths, region count, and browsing position. Use History to restore,
@@ -109,5 +137,9 @@ Your image folders must remain accessible.
     Write-Host "Build complete: $zipPath"
     Write-Host "Executable: $(Join-Path $packageDirectory 'previewimages.exe')"
 } finally {
+    $env:PREVIEWIMAGES_TEST_CWEBP = $previousCwebp
+    if (Test-Path -LiteralPath $webpTemp) {
+        Remove-Item -LiteralPath $webpTemp -Recurse -Force
+    }
     Pop-Location
 }

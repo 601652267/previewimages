@@ -82,11 +82,14 @@ void main() {
     expect(find.text('图片预览'), findsNothing);
     final countLabel = find.text('区域数');
     final history = find.text('历史');
+    final conversion = find.text('转换');
     final progress = find.text('进度');
     expect(tester.getCenter(history).dy,
         closeTo(tester.getCenter(countLabel).dy, 1));
     expect(tester.getCenter(progress).dy,
         closeTo(tester.getCenter(countLabel).dy, 1));
+    expect(tester.getCenter(conversion).dy,
+        closeTo(tester.getCenter(history).dy, 1));
     expect(find.widgetWithText(TextField, '1'), findsOneWidget);
     expect(find.text('选择文件夹'), findsOneWidget);
     expect(tester.getSize(find.byType(TextField)).height, 32);

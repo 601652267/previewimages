@@ -3,6 +3,7 @@ import FlutterMacOS
 
 class MainFlutterWindow: NSWindow {
   private var historyFolders: HistoryFolderAccess?
+  private var conversionChannel: FlutterMethodChannel?
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController()
     let windowFrame = self.frame
@@ -11,6 +12,22 @@ class MainFlutterWindow: NSWindow {
 
     RegisterGeneratedPlugins(registry: flutterViewController)
     historyFolders = HistoryFolderAccess(messenger: flutterViewController.engine.binaryMessenger)
+    conversionChannel = FlutterMethodChannel(
+      name: "previewimages/conversion",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    conversionChannel?.setMethodCallHandler { call, result in
+      guard call.method == "recycle", let path = call.arguments as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      do {
+        try FileManager.default.trashItem(at: URL(fileURLWithPath: path), resultingItemURL: nil)
+        result(nil)
+      } catch {
+        result(FlutterError(code: "recycle_failed", message: error.localizedDescription, details: nil))
+      }
+    }
 
     super.awakeFromNib()
   }

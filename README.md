@@ -9,12 +9,13 @@
 - 自动保存最多 30 条历史记录，恢复区域布局、文件夹和浏览位置。
 - 多开程序共享历史记录；同一组文件夹保留最后保存的进度，不同组合共同保留最近 30 条。打开历史时读取最新记录，页面内可手动刷新。
 - 支持删除单条历史记录或清空记录。
+- Windows 和 macOS 可通过「转换」递归压缩多个文件夹中的静态 PNG 和 JPG。先扫描并试转，确认后才写入。无损模式校验像素、替换更小的图片，并把原图移入回收站。有损模式可设置画质，默认 90，同目录另存更小的 WebP 并保留原图。
 
 ## 获取 Windows 版
 
 打开 [Build Windows EXE](https://github.com/601652267/previewimages/actions/workflows/build-windows.yml)，选择最近一次成功的运行，在 **Artifacts** 中下载 **previewimages-windows-x64**。
 
-解压下载文件，再解压其中的运行包 ZIP，在 Windows x64 上双击 `previewimages.exe`。请保留同目录的 DLL 和 `data` 文件夹。
+解压下载文件，再解压其中的运行包 ZIP，在 Windows x64 上双击 `previewimages.exe`。请保留同目录的 DLL、`data` 和 `webp` 文件夹。macOS 的转换功能需要安装 WebP 工具（例如 `brew install webp`）。
 
 升级时先关闭全部旧版程序，再启动新版。多开时各实例统一使用 1.0.4 或更新版本，共同保留最近 30 条历史；已有历史继续使用，旧版 SharedPreferences 历史会自动迁移。
 
