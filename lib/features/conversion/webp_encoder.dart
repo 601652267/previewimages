@@ -17,8 +17,6 @@ class WebpOptions {
   final WebpMode mode;
   final int quality;
   final bool maximumCompression;
-
-  bool get replacesOriginal => mode == WebpMode.lossless;
 }
 
 class WebpEncoder {

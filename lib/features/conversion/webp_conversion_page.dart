@@ -120,20 +120,23 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
 
   Future<void> _apply(int count) async {
     final batch = _batch!;
-    final replace = batch.options.replacesOriginal;
+    final lossy = batch.options.mode == WebpMode.lossy;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: Text(replace ? '替换 $count 张图片？' : '导出 $count 张图片？'),
+        title: Text('替换 $count 张图片？'),
         content: Text(
-            replace ? '将生成同名 WebP，校验成功后把原图移到回收站。' : '将在原文件夹生成同名 WebP 副本，保留原图。'),
+          lossy
+              ? '将以画质 ${batch.options.quality} 生成同名 WebP。有损转换会改变像素，写入并校验成功后，原图将移到回收站。'
+              : '将生成同名 WebP，校验成功后把原图移到回收站。',
+        ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(context, false),
               child: const Text('取消')),
           FilledButton(
             onPressed: () => Navigator.pop(context, true),
-            child: Text(replace ? '确认替换' : '确认导出'),
+            child: const Text('确认替换'),
           ),
         ],
       ),
@@ -148,7 +151,6 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
       await batch.apply(progress: _updateProgress);
       widget.onOutput?.call(batch.items.where((item) =>
           item.status == ConversionStatus.replaced ||
-          item.status == ConversionStatus.exported ||
           item.status == ConversionStatus.originalKept));
     } finally {
       if (mounted) {
@@ -169,10 +171,8 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
     final replaced = entries
         .where((item) => item.status == ConversionStatus.replaced)
         .toList();
-    final exported = entries
-        .where((item) =>
-            item.status == ConversionStatus.exported ||
-            item.status == ConversionStatus.originalKept)
+    final originalsKept = entries
+        .where((item) => item.status == ConversionStatus.originalKept)
         .length;
     final savings = (_applied ? replaced : ready)
         .fold<int>(0, (sum, item) => sum + item.savings);
@@ -262,7 +262,6 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                             _resetPreview();
                                           }),
                                 ),
-                                const Text('校验通过且文件更小才替换，原图移入回收站。'),
                               ] else ...[
                                 Padding(
                                   padding: const EdgeInsets.only(top: 12),
@@ -281,19 +280,20 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                             _resetPreview();
                                           }),
                                 ),
-                                const Text('画质值控制视觉质量。只导出体积更小的副本，保留原图。'),
+                                const Text('有损转换会改变像素。'),
                               ],
+                              const Text('校验通过且文件更小才替换，原图移入回收站。'),
                               const SizedBox(height: 12),
                               if (batch != null && !_busy) ...[
                                 Text(_applied
-                                    ? '已替换 ${replaced.length} 张 · 已导出 $exported 张 · 跳过 ${entries.length - replaced.length - exported} 张'
-                                    : '扫描到 ${entries.length} 张 · 可${batch.options.replacesOriginal ? '替换' : '导出'} ${ready.length} 张 · 跳过 ${entries.length - ready.length} 张'),
+                                    ? '已替换 ${replaced.length} 张 · 跳过 ${entries.length - replaced.length - originalsKept} 张'
+                                    : '扫描到 ${entries.length} 张 · 可替换 ${ready.length} 张 · 跳过 ${entries.length - ready.length} 张'),
+                                if (_applied && originalsKept > 0)
+                                  Text('$originalsKept 张未能移到回收站，两份文件均保留。'),
                                 if (_applied && savings > 0)
                                   Text('原目录文件体积减少 ${_size(savings)}'),
                                 if (!_applied && savings > 0)
-                                  Text(batch.options.replacesOriginal
-                                      ? '预计减少 ${_size(savings)}'
-                                      : '输出副本比原图合计小 ${_size(savings)}'),
+                                  Text('预计减少 ${_size(savings)}'),
                                 for (final path in batch.scanErrors)
                                   Text('无法扫描 $path'),
                               ],
@@ -361,9 +361,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                               onPressed: _busy || ready.isEmpty
                                   ? null
                                   : () => _apply(ready.length),
-                              child: Text(batch.options.replacesOriginal
-                                  ? '替换原图'
-                                  : '导出副本'),
+                              child: const Text('替换原图'),
                             ),
                         ],
                       ),
@@ -382,8 +380,7 @@ String _status(ConversionStatus status) => switch (status) {
       ConversionStatus.conflict => '同名冲突',
       ConversionStatus.failed => '已跳过',
       ConversionStatus.replaced => '已替换',
-      ConversionStatus.exported => '已导出',
-      ConversionStatus.originalKept => '已导出，保留原图',
+      ConversionStatus.originalKept => '原图仍保留',
     };
 
 String _size(int bytes) {

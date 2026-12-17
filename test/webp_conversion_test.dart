@@ -77,29 +77,35 @@ void main() {
           : false);
 
   test(
-      'lossy export preserves originals and skips collisions and changed sources',
+      'lossy replacement recycles only eligible originals after saving the WebP',
       () async {
-    final kept = await png('kept.png');
+    final replaced = await png('replace.png');
+    final originalPath = await replaced.resolveSymbolicLinks();
     final conflict = await png('conflict.png');
     final changed = await png('changed.png');
     final occupied = File(p.join(nested.path, 'conflict.webp'));
     await occupied.writeAsString('existing content');
     final batch = await prepare(const WebpOptions(mode: WebpMode.lossy));
+    final webp = File(p.setExtension(originalPath, '.webp'));
+    expect(await replaced.exists(), isTrue);
+    expect(await webp.exists(), isFalse);
     await changed.writeAsString('changed after preview');
     await batch.apply(progress: (_, __) {});
 
     final results = {
       for (final item in batch.items) p.basename(item.source.path): item
     };
-    expect(results['kept.png']!.status, ConversionStatus.exported,
-        reason: results['kept.png']!.detail);
+    expect(results['replace.png']!.status, ConversionStatus.replaced,
+        reason: results['replace.png']!.detail);
     expect(results['conflict.png']!.status, ConversionStatus.conflict);
     expect(results['changed.png']!.status, ConversionStatus.failed);
     expect(await changed.readAsString(), 'changed after preview');
     expect(await occupied.readAsString(), 'existing content');
-    expect(await kept.exists(), isTrue);
+    expect(await replaced.exists(), isFalse);
+    expect(await File('$originalPath.recycled').exists(), isTrue);
+    expect(image.decodeWebP(await webp.readAsBytes()), isNotNull);
     expect(await conflict.exists(), isTrue);
-    expect(recycled, isEmpty);
+    expect(recycled, [originalPath]);
   },
       skip: executable == null
           ? 'Set PREVIEWIMAGES_TEST_CWEBP to run the encoder integration'

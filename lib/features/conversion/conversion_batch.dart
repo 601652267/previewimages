@@ -11,7 +11,6 @@ enum ConversionStatus {
   conflict,
   failed,
   replaced,
-  exported,
   originalKept,
 }
 
@@ -163,17 +162,14 @@ class ConversionBatch {
         rethrow;
       }
 
-      if (!options.replacesOriginal) {
-        item.status = ConversionStatus.exported;
-        return;
-      }
       try {
         await _checkSource(item);
         await _recycle(item.source.path);
         item.status = ConversionStatus.replaced;
       } on Exception catch (error) {
         item.status = ConversionStatus.originalKept;
-        item.detail = _describe(error);
+        item.detail =
+            error is FormatException ? error.message : '无法将原图移到回收站';
       }
     } on Exception catch (error) {
       item.status = ConversionStatus.failed;

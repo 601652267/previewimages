@@ -123,8 +123,8 @@ Extract the entire ZIP, then double-click previewimages.exe.
 Keep the DLL files and the data and webp folders beside the executable.
 
 Convert recursively scans selected folders for static PNG and JPEG images.
-Review the sizes first. Lossless replacement recycles originals after
-verification; lossy export keeps originals. Outputs must be smaller.
+Review the sizes first. Both modes replace only verified, smaller files
+and move originals to the Recycle Bin. Lossy conversion changes pixels.
 
 History automatically saves up to 30 preview arrangements, including
 folder paths, region count, and browsing position. Use History to restore,
