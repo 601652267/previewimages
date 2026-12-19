@@ -47,10 +47,12 @@ void main() {
     bool stopAfterFirstReplacement = false,
     ConversionDiagnostics? diagnostics,
     Future<void> Function(String path)? recycle,
+    int minimumSourceBytes = 0,
   }) async {
     final batch = ConversionBatch(
       options: options,
       diagnostics: diagnostics,
+      minimumSourceBytes: minimumSourceBytes,
       encoder: encoder ??
           WebpEncoder(
               executable: executable,
@@ -71,6 +73,48 @@ void main() {
         progress: (_, __, ___) {});
     return batch;
   }
+
+  test('the default skips images below 200 KB before encoding', () async {
+    final encoder = _RecordingEncoder();
+    final batch = ConversionBatch(
+      options: const WebpOptions(mode: WebpMode.lossy),
+      encoder: encoder,
+      recycle: (_) async => fail('No test input should reach the Recycle Bin'),
+    );
+    final files = [
+      for (final (name, bytes) in [
+        ('a.png', 199999),
+        ('b.jpg', 200000),
+        ('c.jpeg', 200001),
+      ])
+        await File(p.join(nested.path, name))
+            .writeAsBytes(List<int>.filled(bytes, 0)),
+    ];
+    await batch
+        .run([root.path], cancelled: () => false, progress: (_, __, ___) {});
+
+    expect(encoder.attemptedSizes, [200000, 200001]);
+    expect(batch.items.first.status, ConversionStatus.belowMinimum);
+    expect(batch.items.first.sourceBytes, 199999);
+    expect(batch.items.first.outputBytes, isNull);
+    for (final file in files) {
+      expect(await file.exists(), isTrue);
+      expect(await File(p.setExtension(file.path, '.webp')).exists(), isFalse);
+    }
+  });
+
+  test('a custom size limit applies in lossless mode and zero disables it',
+      () async {
+    await File(p.join(nested.path, 'small.png')).writeAsBytes([0]);
+    final encoder = _RecordingEncoder();
+    final filtered = await convert(const WebpOptions(),
+        encoder: encoder, minimumSourceBytes: 1000);
+    expect(filtered.items.single.status, ConversionStatus.belowMinimum);
+    expect(encoder.attemptedSizes, isEmpty);
+
+    await convert(const WebpOptions(), encoder: encoder, minimumSourceBytes: 0);
+    expect(encoder.attemptedSizes, [1]);
+  });
 
   test('recursive lossless conversion replaces verified smaller files directly',
       () async {
@@ -241,6 +285,19 @@ void main() {
         p.basename(original.path));
     expect(await log.readAsString(), isNot(contains(original.parent.path)));
   }, skip: requiresEncoder);
+}
+
+class _RecordingEncoder extends WebpEncoder {
+  final attemptedSizes = <int>[];
+
+  @override
+  Future<void> checkAvailable() async {}
+
+  @override
+  Future<void> encode(File source, File output, WebpOptions options) async {
+    attemptedSizes.add(await source.length());
+    throw const FormatException('Test encoder stops before writing output');
+  }
 }
 
 class _ChangingEncoder extends WebpEncoder {

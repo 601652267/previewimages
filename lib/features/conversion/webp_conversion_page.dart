@@ -20,6 +20,9 @@ class WebpConversionPage extends StatefulWidget {
 
 class _WebpConversionPageState extends State<WebpConversionPage> {
   final _roots = <String>[];
+  final _minimumSizeController = TextEditingController(
+    text: '${ConversionBatch.defaultMinimumSourceBytes ~/ 1000}',
+  );
   WebpMode _mode = WebpMode.lossless;
   int _quality = 90;
   bool _maximumCompression = false;
@@ -33,6 +36,22 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   ConversionBatch? _batch;
 
   bool get _busy => _selectingFolder || _converting;
+
+  int? get _minimumSourceBytes {
+    final kilobytes = int.tryParse(_minimumSizeController.text, radix: 10);
+    if (kilobytes == null ||
+        kilobytes < 0 ||
+        kilobytes > 0x7fffffffffffffff ~/ 1000) {
+      return null;
+    }
+    return kilobytes * 1000;
+  }
+
+  @override
+  void dispose() {
+    _minimumSizeController.dispose();
+    super.dispose();
+  }
 
   Future<void> _addFolder() async {
     setState(() => _selectingFolder = true);
@@ -65,7 +84,8 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   }
 
   Future<void> _convert() async {
-    if (_busy || _roots.isEmpty) return;
+    final minimumBytes = _minimumSourceBytes;
+    if (_busy || _roots.isEmpty || minimumBytes == null) return;
     setState(() {
       _batch = null;
       _converting = true;
@@ -81,6 +101,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
         maximumCompression: _maximumCompression,
       ),
       encoder: const WebpEncoder(),
+      minimumSourceBytes: minimumBytes,
       recycle: recycleOriginal,
       diagnostics: _recordDiagnostics ? const ConversionDiagnostics() : null,
     );
@@ -122,9 +143,13 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
         .length;
     final skipped =
         entries.length - replaced.length - originalsKept - recycleUnconfirmed;
+    final belowMinimum = entries
+        .where((item) => item.status == ConversionStatus.belowMinimum)
+        .length;
     final unprocessed = (_total ?? 0) - entries.length;
     final savings = replaced.fold<int>(0, (sum, item) => sum + item.savings);
     final supported = Platform.isWindows || Platform.isMacOS;
+    final minimumBytes = _minimumSourceBytes;
 
     return PopScope(
       canPop: !_busy,
@@ -221,6 +246,25 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                 ),
                                 const Text('有损转换会改变像素。'),
                               ],
+                              Padding(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 12),
+                                child: TextField(
+                                  controller: _minimumSizeController,
+                                  enabled: !_busy,
+                                  keyboardType: TextInputType.number,
+                                  onChanged: (_) => setState(() {}),
+                                  decoration: InputDecoration(
+                                    labelText: '最小原图大小',
+                                    suffixText: 'KB',
+                                    helperText: '小于此值的图片会跳过。填 0 关闭限制。',
+                                    errorText: minimumBytes == null
+                                        ? '请输入有效的非负整数'
+                                        : null,
+                                    border: const OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
                               const Text('校验通过且文件更小才替换，原图移入回收站。'),
                               if (Platform.isWindows)
                                 CheckboxListTile(
@@ -241,6 +285,9 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                   '跳过 $skipped 张',
                                   if (unprocessed > 0) '未处理 $unprocessed 张',
                                 ].join(' · ')),
+                                if (belowMinimum > 0)
+                                  Text(
+                                      '$belowMinimum 张小于 ${batch.minimumSourceBytes ~/ 1000} KB，已跳过。'),
                                 if (originalsKept > 0)
                                   Text('$originalsKept 张未能移到回收站，两份文件均保留。'),
                                 if (recycleUnconfirmed > 0)
@@ -262,9 +309,10 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                   title: Text(p.basename(item.source.path)),
                                   subtitle: Text([
                                     item.source.path,
-                                    if (item.sourceBytes != null &&
-                                        item.outputBytes != null)
-                                      '${_size(item.sourceBytes!)} → ${_size(item.outputBytes!)}',
+                                    if (item.sourceBytes case final bytes?)
+                                      item.outputBytes == null
+                                          ? '原图 $bytes 字节'
+                                          : '${_size(bytes)} → ${_size(item.outputBytes!)}',
                                     if (item.detail != null) item.detail!,
                                   ].join('\n')),
                                   trailing: Text(_status(item.status)),
@@ -310,8 +358,11 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                               child: Text(_cancel ? '正在停止…' : '停止转换'),
                             )
                           : FilledButton(
-                              onPressed:
-                                  _busy || _roots.isEmpty ? null : _convert,
+                              onPressed: _busy ||
+                                      _roots.isEmpty ||
+                                      minimumBytes == null
+                                  ? null
+                                  : _convert,
                               child: const Text('开始转换并替换'),
                             ),
                     ),
@@ -324,6 +375,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
 }
 
 String _status(ConversionStatus status) => switch (status) {
+      ConversionStatus.belowMinimum => '小于下限',
       ConversionStatus.notSmaller => '体积未减小',
       ConversionStatus.conflict => '同名冲突',
       ConversionStatus.failed => '已跳过',

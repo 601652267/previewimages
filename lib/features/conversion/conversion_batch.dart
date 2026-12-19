@@ -7,6 +7,7 @@ import 'conversion_diagnostics.dart';
 import 'webp_encoder.dart';
 
 enum ConversionStatus {
+  belowMinimum,
   notSmaller,
   conflict,
   failed,
@@ -38,11 +39,15 @@ class ConversionBatch {
     required this.options,
     required this.encoder,
     required Future<void> Function(String path) recycle,
+    this.minimumSourceBytes = defaultMinimumSourceBytes,
     this.diagnostics,
-  }) : _recycle = recycle;
+  })  : assert(minimumSourceBytes >= 0),
+        _recycle = recycle;
 
+  static const defaultMinimumSourceBytes = 200000;
   final WebpOptions options;
   final WebpEncoder encoder;
+  final int minimumSourceBytes;
   final ConversionDiagnostics? diagnostics;
   final Future<void> Function(String path) _recycle;
   final items = <ConversionItem>[];
@@ -59,6 +64,7 @@ class ConversionBatch {
       await log.record('check-tools', {
         'mode': options.mode.name,
         if (options.mode == WebpMode.lossy) 'quality': options.quality,
+        'minimumSourceBytes': minimumSourceBytes,
       });
     }
     await encoder.checkAvailable();
@@ -170,8 +176,12 @@ class ConversionBatch {
           FileSystemEntityType.file) {
         throw const FormatException('原图已移动或不再是普通文件');
       }
+      if (minimumSourceBytes > 0 &&
+          _skipBelowMinimum(item, await item.source.length())) {
+        return;
+      }
       await item.source.copy(source.path);
-      item.sourceBytes = await source.length();
+      if (_skipBelowMinimum(item, await source.length())) return;
       final sourceDigest = await _digest(source);
       if (log != null) await log.record('encode', {'bytes': item.sourceBytes});
       await encoder.encode(source, converted, options);
@@ -191,6 +201,13 @@ class ConversionBatch {
       await _deleteFileIfPossible(source);
       await _deleteFileIfPossible(converted);
     }
+  }
+
+  bool _skipBelowMinimum(ConversionItem item, int bytes) {
+    item.sourceBytes = bytes;
+    if (bytes >= minimumSourceBytes) return false;
+    item.status = ConversionStatus.belowMinimum;
+    return true;
   }
 
   Future<void> _replaceItem(
