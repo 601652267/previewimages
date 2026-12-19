@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
+import 'conversion_diagnostics.dart';
 import 'webp_encoder.dart';
 
 enum ConversionStatus {
@@ -31,10 +32,12 @@ class ConversionBatch {
     required this.options,
     required this.encoder,
     required Future<void> Function(String path) recycle,
+    this.diagnostics,
   }) : _recycle = recycle;
 
   final WebpOptions options;
   final WebpEncoder encoder;
+  final ConversionDiagnostics? diagnostics;
   final Future<void> Function(String path) _recycle;
   final items = <ConversionItem>[];
   final scanErrors = <String>[];
@@ -45,9 +48,22 @@ class ConversionBatch {
     required bool Function() cancelled,
     required void Function(int done, int total, String? path) progress,
   }) async {
+    final log = diagnostics;
+    if (log != null) {
+      await log.record('check-tools', {
+        'mode': options.mode.name,
+        if (options.mode == WebpMode.lossy) 'quality': options.quality,
+      });
+    }
     await encoder.checkAvailable();
+    if (log != null) await log.record('scan-folders');
     final candidates = await _scan(roots, cancelled);
-    if (candidates.isEmpty || cancelled()) return;
+    if (candidates.isEmpty || cancelled()) {
+      if (log != null) {
+        await log.record('finished', {'stopped': cancelled(), 'processed': 0});
+      }
+      return;
+    }
 
     candidates.sort((a, b) => a.source.path.compareTo(b.source.path));
     final destinations = <String, int>{};
@@ -56,12 +72,20 @@ class ConversionBatch {
           ifAbsent: () => 1);
     }
 
+    if (log != null) await log.record('create-workspace');
     final temporary =
         await Directory.systemTemp.createTemp('previewimages-webp-');
     try {
       for (var index = 0; index < candidates.length && !cancelled(); index++) {
         final item = candidates[index];
         progress(index, candidates.length, item.source.path);
+        if (log != null) {
+          await log.record('file', {
+            'file': p.basename(item.source.path),
+            'index': index + 1,
+            'total': candidates.length,
+          });
+        }
         if (destinations[_key(item.destination.path)]! > 1) {
           item.status = ConversionStatus.conflict;
           item.detail = '多个原图对应同一个 WebP 文件名';
@@ -69,14 +93,28 @@ class ConversionBatch {
           await _convertItem(item, temporary, index);
         }
         items.add(item);
+        if (log != null) {
+          await log.record('file-result', {
+            'status': item.status.name,
+            if (item.detail != null) 'detail': item.detail,
+          });
+        }
       }
       progress(items.length, candidates.length, null);
     } finally {
+      if (log != null) await log.record('cleanup');
       try {
         await temporary.delete(recursive: true);
       } on FileSystemException {
         // A locked temporary file must not discard the results.
       }
+    }
+    if (log != null) {
+      await log.record('finished', {
+        'stopped': cancelled(),
+        'processed': items.length,
+        'total': candidates.length,
+      });
     }
   }
 
@@ -115,6 +153,7 @@ class ConversionBatch {
     final source = File(p.join(temporary.path,
         'source-$index${p.extension(item.source.path).toLowerCase()}'));
     final converted = File(p.join(temporary.path, 'output-$index.webp'));
+    final log = diagnostics;
     try {
       if (await _occupied(item.destination)) {
         item.status = ConversionStatus.conflict;
@@ -128,7 +167,10 @@ class ConversionBatch {
       await item.source.copy(source.path);
       item.sourceBytes = await source.length();
       final sourceDigest = await _digest(source);
+      if (log != null) await log.record('encode', {'bytes': item.sourceBytes});
       await encoder.encode(source, converted, options);
+      if (log != null) await log.record('verify');
+      await encoder.verify(source, converted, options);
       item.outputBytes = await converted.length();
       if (item.savings <= 0) {
         item.status = ConversionStatus.notSmaller;
@@ -139,6 +181,7 @@ class ConversionBatch {
       item.status = ConversionStatus.failed;
       item.detail = _describe(error);
     } finally {
+      if (log != null) await log.record('cleanup-file');
       await _deleteFileIfPossible(source);
       await _deleteFileIfPossible(converted);
     }
@@ -146,6 +189,8 @@ class ConversionBatch {
 
   Future<void> _replaceItem(
       ConversionItem item, File converted, Digest sourceDigest) async {
+    final log = diagnostics;
+    if (log != null) await log.record('write');
     await _checkSource(item.source, sourceDigest);
     if (await _occupied(item.destination)) {
       item.status = ConversionStatus.conflict;
@@ -175,6 +220,7 @@ class ConversionBatch {
 
     try {
       await _checkSource(item.source, sourceDigest);
+      if (log != null) await log.record('recycle');
       await _recycle(item.source.path);
       item.status = ConversionStatus.replaced;
     } on Exception catch (error) {

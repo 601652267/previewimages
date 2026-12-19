@@ -93,6 +93,10 @@ class WebpEncoder {
     if (result.exitCode != 0) {
       throw FormatException('WebP 编码失败（退出码 ${result.exitCode}）');
     }
+  }
+
+  Future<void> verify(File source, File output, WebpOptions options) async {
+    final lossless = options.mode == WebpMode.lossless;
     final sourcePath = source.path;
     final outputPath = output.path;
     final verifier = _verifier;

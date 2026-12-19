@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import 'conversion_batch.dart';
+import 'conversion_diagnostics.dart';
 import 'webp_encoder.dart';
 
 class WebpConversionPage extends StatefulWidget {
@@ -23,6 +24,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   WebpMode _mode = WebpMode.lossless;
   int _quality = 90;
   bool _maximumCompression = false;
+  bool _recordDiagnostics = false;
   bool _selectingFolder = false;
   bool _converting = false;
   bool _cancel = false;
@@ -81,6 +83,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
       ),
       encoder: const WebpEncoder(),
       recycle: (path) => _filesChannel.invokeMethod<void>('recycle', path),
+      diagnostics: _recordDiagnostics ? const ConversionDiagnostics() : null,
     );
     var showResults = true;
     try {
@@ -218,6 +221,17 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                 const Text('有损转换会改变像素。'),
                               ],
                               const Text('校验通过且文件更小才替换，原图移入回收站。'),
+                              if (Platform.isWindows)
+                                CheckboxListTile(
+                                  title: const Text('记录闪退诊断'),
+                                  subtitle: const Text('将文件名和处理步骤记录到本机临时目录。'),
+                                  contentPadding: EdgeInsets.zero,
+                                  value: _recordDiagnostics,
+                                  onChanged: _busy
+                                      ? null
+                                      : (value) => setState(
+                                          () => _recordDiagnostics = value!),
+                                ),
                               const SizedBox(height: 12),
                               if (batch != null) ...[
                                 Text([

@@ -1,9 +1,11 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:path/path.dart' as p;
 import 'package:previewimages/features/conversion/conversion_batch.dart';
+import 'package:previewimages/features/conversion/conversion_diagnostics.dart';
 import 'package:previewimages/features/conversion/webp_encoder.dart';
 
 void main() {
@@ -43,9 +45,11 @@ void main() {
     WebpEncoder? encoder,
     String? verifierOverride,
     bool stopAfterFirstReplacement = false,
+    ConversionDiagnostics? diagnostics,
   }) async {
     final batch = ConversionBatch(
       options: options,
+      diagnostics: diagnostics,
       encoder: encoder ??
           WebpEncoder(
               executable: executable,
@@ -170,6 +174,35 @@ void main() {
     expect(await first.exists(), isFalse);
     expect(await second.exists(), isTrue);
     expect(await File(p.setExtension(second.path, '.webp')).exists(), isFalse);
+  }, skip: requiresEncoder);
+
+  test('diagnostics record conversion phases with the basename only', () async {
+    final original = await png('卡图.png');
+    final log = File(p.join(root.path, 'conversion.log'));
+    final batch = await convert(const WebpOptions(mode: WebpMode.lossy),
+        diagnostics: ConversionDiagnostics(file: log));
+    final lines = (await log.readAsLines())
+        .map((line) => jsonDecode(line) as Map<String, dynamic>)
+        .toList();
+
+    expect(batch.items.single.status, ConversionStatus.replaced);
+    expect(lines.map((line) => line['stage']), [
+      'check-tools',
+      'scan-folders',
+      'create-workspace',
+      'file',
+      'encode',
+      'verify',
+      'write',
+      'recycle',
+      'cleanup-file',
+      'file-result',
+      'cleanup',
+      'finished',
+    ]);
+    expect(lines.singleWhere((line) => line['stage'] == 'file')['file'],
+        p.basename(original.path));
+    expect(await log.readAsString(), isNot(contains(original.parent.path)));
   }, skip: requiresEncoder);
 }
 
