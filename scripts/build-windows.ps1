@@ -85,6 +85,29 @@ try {
     if (-not (Test-Path -LiteralPath (Join-Path $releaseDirectory 'data\flutter_assets'))) {
         throw 'The Flutter assets are missing from the build output.'
     }
+    $recycler = Join-Path $releaseDirectory 'previewimages_recycle.exe'
+    if (-not (Test-Path -LiteralPath $recycler -PathType Leaf)) {
+        throw 'The Recycle Bin helper is missing from the build output.'
+    }
+    $recycleProbe = Join-Path $webpTemp 'recycle smoke test'
+    New-Item -ItemType Directory -Path $recycleProbe | Out-Null
+    $probeInfo = New-Object System.Diagnostics.ProcessStartInfo -Property @{
+        FileName = $recycler
+        Arguments = '"{0}"' -f $recycleProbe
+        UseShellExecute = $false
+    }
+    $probe = [System.Diagnostics.Process]::Start($probeInfo)
+    try {
+        if (-not $probe.WaitForExit(10000)) {
+            $probe.Kill()
+            throw 'The Recycle Bin helper did not return during its startup check.'
+        }
+        if ($probe.ExitCode -ne 1 -or -not (Test-Path -LiteralPath $recycleProbe -PathType Container)) {
+            throw 'The Recycle Bin helper did not reject a directory argument.'
+        }
+    } finally {
+        $probe.Dispose()
+    }
 
     $distributionDirectory = Join-Path $projectRoot 'dist'
     $packageDirectory = Join-Path $distributionDirectory 'previewimages-windows-x64'
@@ -129,7 +152,8 @@ try {
 Preview Images for Windows x64
 
 Extract the entire ZIP, then double-click previewimages.exe.
-Keep the DLL files and the data and webp folders beside the executable.
+Keep previewimages_recycle.exe, the DLL files, and the data and webp folders
+beside the executable.
 
 Convert recursively scans selected folders for static PNG and JPEG images.
 Both modes replace verified, smaller files as they are converted and move

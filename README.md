@@ -16,7 +16,7 @@
 
 打开 [Build Windows EXE](https://github.com/601652267/previewimages/actions/workflows/build-windows.yml)，选择最近一次成功的运行，在 **Artifacts** 中下载 **previewimages-windows-x64**。
 
-解压下载文件，再解压其中的运行包 ZIP，在 Windows x64 上双击 `previewimages.exe`。请保留同目录的 DLL、`data` 和 `webp` 文件夹。macOS 的转换功能需要安装 WebP 工具（例如 `brew install webp`）。
+解压下载文件，再解压其中的运行包 ZIP，在 Windows x64 上双击 `previewimages.exe`。请保留同目录的 `previewimages_recycle.exe`、DLL、`data` 和 `webp` 文件夹。macOS 的转换功能需要安装 WebP 工具（例如 `brew install webp`）。
 
 升级时先关闭全部旧版程序，再启动新版。多开时各实例统一使用 1.0.4 或更新版本，共同保留最近 30 条历史；已有历史继续使用，旧版 SharedPreferences 历史会自动迁移。
 

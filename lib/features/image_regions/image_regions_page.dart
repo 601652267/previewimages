@@ -382,8 +382,7 @@ class _ImageRegionsPageState extends State<ImageRegionsPage>
         outputs.map((item) => item.source.parent.path).toSet();
     final replacements = {
       for (final item in outputs)
-        if (item.status == ConversionStatus.replaced)
-          item.source.path: p.basename(item.destination.path)
+        item.source.path: p.basename(item.destination.path)
     };
     for (final region in _regions.toList()) {
       final folder = region.folderPath;

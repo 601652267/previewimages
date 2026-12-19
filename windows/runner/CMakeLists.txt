@@ -38,3 +38,8 @@ target_include_directories(${BINARY_NAME} PRIVATE "${CMAKE_SOURCE_DIR}")
 
 # Run the Flutter tool portions of the build. This must not be removed.
 add_dependencies(${BINARY_NAME} flutter_assemble)
+
+add_executable(previewimages_recycle WIN32 "recycle_file.cpp")
+apply_standard_settings(previewimages_recycle)
+target_link_libraries(previewimages_recycle PRIVATE "ole32.lib" "shell32.lib" "uuid.lib")
+add_dependencies(${BINARY_NAME} previewimages_recycle)

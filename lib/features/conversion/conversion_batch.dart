@@ -12,6 +12,7 @@ enum ConversionStatus {
   failed,
   replaced,
   originalKept,
+  recycleUnconfirmed,
 }
 
 class ConversionItem {
@@ -24,6 +25,11 @@ class ConversionItem {
   int? sourceBytes;
   int? outputBytes;
   int get savings => (sourceBytes ?? 0) - (outputBytes ?? 0);
+
+  bool get hasOutput =>
+      status == ConversionStatus.replaced ||
+      status == ConversionStatus.originalKept ||
+      status == ConversionStatus.recycleUnconfirmed;
 }
 
 /// Scans for conflicts before converting and replacing files one at a time.
@@ -224,8 +230,19 @@ class ConversionBatch {
       await _recycle(item.source.path);
       item.status = ConversionStatus.replaced;
     } on Exception catch (error) {
-      item.status = ConversionStatus.originalKept;
+      item.status = await _sourceStillPresent(item.source)
+          ? ConversionStatus.originalKept
+          : ConversionStatus.recycleUnconfirmed;
       item.detail = error is FormatException ? error.message : '无法将原图移到回收站';
+    }
+  }
+
+  Future<bool> _sourceStillPresent(File source) async {
+    try {
+      return await FileSystemEntity.type(source.path, followLinks: false) ==
+          FileSystemEntityType.file;
+    } on FileSystemException {
+      return false;
     }
   }
 

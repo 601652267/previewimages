@@ -46,6 +46,7 @@ void main() {
     String? verifierOverride,
     bool stopAfterFirstReplacement = false,
     ConversionDiagnostics? diagnostics,
+    Future<void> Function(String path)? recycle,
   }) async {
     final batch = ConversionBatch(
       options: options,
@@ -58,7 +59,11 @@ void main() {
         final webp = File(p.setExtension(path, '.webp'));
         expect(image.decodeWebP(await webp.readAsBytes()), isNotNull);
         recycled.add(path);
-        await File(path).rename('$path.recycled');
+        if (recycle == null) {
+          await File(path).rename('$path.recycled');
+        } else {
+          await recycle(path);
+        }
       },
     );
     await batch.run([root.path, nested.path],
@@ -174,6 +179,38 @@ void main() {
     expect(await first.exists(), isFalse);
     expect(await second.exists(), isTrue);
     expect(await File(p.setExtension(second.path, '.webp')).exists(), isFalse);
+  }, skip: requiresEncoder);
+
+  test('a failed recycle keeps verified WebPs and the batch continues',
+      () async {
+    final kept = await png('a-kept.png');
+    final moved = await png('b-moved.png');
+    final next = await png('c-next.png');
+    final batch = await convert(
+      const WebpOptions(mode: WebpMode.lossy),
+      recycle: (path) async {
+        final name = p.basename(path);
+        if (name != 'a-kept.png') await File(path).rename('$path.recycled');
+        if (name != 'c-next.png') {
+          throw const FormatException('回收站进程异常退出');
+        }
+      },
+    );
+
+    expect(batch.items.map((item) => item.status), [
+      ConversionStatus.originalKept,
+      ConversionStatus.recycleUnconfirmed,
+      ConversionStatus.replaced,
+    ]);
+    expect(batch.items.take(2).map((item) => item.detail),
+        everyElement(contains('回收站进程异常退出')));
+    for (final item in batch.items) {
+      expect(item.hasOutput, isTrue);
+      expect(await item.destination.exists(), isTrue);
+    }
+    expect(await kept.exists(), isTrue);
+    expect(await moved.exists(), isFalse);
+    expect(await next.exists(), isFalse);
   }, skip: requiresEncoder);
 
   test('diagnostics record conversion phases with the basename only', () async {

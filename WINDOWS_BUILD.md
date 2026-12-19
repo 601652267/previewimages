@@ -12,7 +12,7 @@
 成功后生成：
 
 - `dist\previewimages-windows-x64\previewimages.exe`：应用程序。
-- `dist\previewimages-windows-x64.zip`：完整的 Windows x64 运行包，包含 exe、Flutter DLL、资源文件和 Visual C++ 运行库。
+- `dist\previewimages-windows-x64.zip`：完整的 Windows x64 运行包，包含主程序、回收站工具、Flutter DLL、资源文件和 Visual C++ 运行库。
 
 使用时解压整个运行包，再双击 `previewimages.exe`。分发时请发送完整 ZIP；单独复制 exe 无法运行。
 

@@ -2,11 +2,11 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import 'conversion_batch.dart';
 import 'conversion_diagnostics.dart';
+import 'original_recycler.dart';
 import 'webp_encoder.dart';
 
 class WebpConversionPage extends StatefulWidget {
@@ -19,7 +19,6 @@ class WebpConversionPage extends StatefulWidget {
 }
 
 class _WebpConversionPageState extends State<WebpConversionPage> {
-  static const _filesChannel = MethodChannel('previewimages/conversion');
   final _roots = <String>[];
   WebpMode _mode = WebpMode.lossless;
   int _quality = 90;
@@ -82,7 +81,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
         maximumCompression: _maximumCompression,
       ),
       encoder: const WebpEncoder(),
-      recycle: (path) => _filesChannel.invokeMethod<void>('recycle', path),
+      recycle: recycleOriginal,
       diagnostics: _recordDiagnostics ? const ConversionDiagnostics() : null,
     );
     var showResults = true;
@@ -103,9 +102,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
           _batch = showResults ? batch : null;
           _converting = false;
         });
-        widget.onOutput?.call(batch.items.where((item) =>
-            item.status == ConversionStatus.replaced ||
-            item.status == ConversionStatus.originalKept));
+        widget.onOutput?.call(batch.items.where((item) => item.hasOutput));
       }
     }
   }
@@ -120,7 +117,11 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
     final originalsKept = entries
         .where((item) => item.status == ConversionStatus.originalKept)
         .length;
-    final skipped = entries.length - replaced.length - originalsKept;
+    final recycleUnconfirmed = entries
+        .where((item) => item.status == ConversionStatus.recycleUnconfirmed)
+        .length;
+    final skipped =
+        entries.length - replaced.length - originalsKept - recycleUnconfirmed;
     final unprocessed = (_total ?? 0) - entries.length;
     final savings = replaced.fold<int>(0, (sum, item) => sum + item.savings);
     final supported = Platform.isWindows || Platform.isMacOS;
@@ -242,6 +243,9 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                 ].join(' · ')),
                                 if (originalsKept > 0)
                                   Text('$originalsKept 张未能移到回收站，两份文件均保留。'),
+                                if (recycleUnconfirmed > 0)
+                                  Text(
+                                      '$recycleUnconfirmed 张原图的回收结果未确认，WebP 已保存。'),
                                 if (savings > 0)
                                   Text('原目录文件体积减少 ${_size(savings)}'),
                                 for (final path in batch.scanErrors)
@@ -325,6 +329,7 @@ String _status(ConversionStatus status) => switch (status) {
       ConversionStatus.failed => '已跳过',
       ConversionStatus.replaced => '已替换',
       ConversionStatus.originalKept => '原图仍保留',
+      ConversionStatus.recycleUnconfirmed => '回收未确认',
     };
 
 String _size(int bytes) {
