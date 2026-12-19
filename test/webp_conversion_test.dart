@@ -38,41 +38,41 @@ void main() {
         .writeAsBytes(image.encodePng(pixels, level: tiny ? 6 : 0));
   }
 
-  Future<ConversionBatch> prepare(WebpOptions options,
-      {String? verifierOverride}) async {
+  Future<ConversionBatch> convert(
+    WebpOptions options, {
+    WebpEncoder? encoder,
+    String? verifierOverride,
+    bool stopAfterFirstReplacement = false,
+  }) async {
     final batch = ConversionBatch(
       options: options,
-      encoder: WebpEncoder(
-          executable: executable,
-          verifierExecutable: verifierOverride ?? verifier),
+      encoder: encoder ??
+          WebpEncoder(
+              executable: executable,
+              verifierExecutable: verifierOverride ?? verifier),
       recycle: (path) async {
+        final webp = File(p.setExtension(path, '.webp'));
+        expect(image.decodeWebP(await webp.readAsBytes()), isNotNull);
         recycled.add(path);
         await File(path).rename('$path.recycled');
       },
     );
-    addTearDown(batch.dispose);
-    await batch.prepare([root.path, nested.path],
-        cancelled: () => false, progress: (_, __, ___) {});
+    await batch.run([root.path, nested.path],
+        cancelled: () => stopAfterFirstReplacement && recycled.isNotEmpty,
+        progress: (_, __, ___) {});
     return batch;
   }
 
-  test(
-      'recursive lossless preview is read only, then replaces verified smaller files',
+  test('recursive lossless conversion replaces verified smaller files directly',
       () async {
     final original = await png('照片01.png');
     final originalPath = await original.resolveSymbolicLinks();
     final originalImage = image.decodePng(await original.readAsBytes())!;
-    final batch = await prepare(const WebpOptions(maximumCompression: true));
+    final batch = await convert(const WebpOptions(maximumCompression: true));
     final item = batch.items.single;
-    expect(item.status, ConversionStatus.ready, reason: item.detail);
-    expect(item.savings, greaterThan(0));
-    expect(await original.exists(), isTrue);
-    expect(await item.destination.exists(), isFalse);
-    expect(recycled, isEmpty);
-
-    await batch.apply(progress: (_, __, ___) {});
-
     expect(item.status, ConversionStatus.replaced, reason: item.detail);
+    expect(item.savings, greaterThan(0));
+    expect(await original.exists(), isFalse);
     expect(recycled, [originalPath]);
     expect(item.destination.path, p.setExtension(originalPath, '.webp'));
     final output = image.decodeWebP(await item.destination.readAsBytes())!;
@@ -86,24 +86,25 @@ void main() {
     final replaced = await png('replace.png');
     final originalPath = await replaced.resolveSymbolicLinks();
     final conflict = await png('conflict.png');
-    final changed = await png('changed.png');
+    final tiny = await png('tiny.png', tiny: true);
+    final duplicatePng = await png('duplicate.png');
+    final duplicateJpg = await png('duplicate.jpg');
     final occupied = File(p.join(nested.path, 'conflict.webp'));
     await occupied.writeAsString('existing content');
-    final batch = await prepare(const WebpOptions(mode: WebpMode.lossy));
+    final batch = await convert(const WebpOptions(mode: WebpMode.lossy));
     final webp = File(p.setExtension(originalPath, '.webp'));
-    expect(await replaced.exists(), isTrue);
-    expect(await webp.exists(), isFalse);
-    await changed.writeAsString('changed after preview');
-    await batch.apply(progress: (_, __, ___) {});
-
     final results = {
       for (final item in batch.items) p.basename(item.source.path): item
     };
     expect(results['replace.png']!.status, ConversionStatus.replaced,
         reason: results['replace.png']!.detail);
     expect(results['conflict.png']!.status, ConversionStatus.conflict);
-    expect(results['changed.png']!.status, ConversionStatus.failed);
-    expect(await changed.readAsString(), 'changed after preview');
+    expect(results['tiny.png']!.status, ConversionStatus.notSmaller);
+    expect(results['duplicate.png']!.status, ConversionStatus.conflict);
+    expect(results['duplicate.jpg']!.status, ConversionStatus.conflict);
+    expect(await tiny.exists(), isTrue);
+    expect(await duplicatePng.exists(), isTrue);
+    expect(await duplicateJpg.exists(), isTrue);
     expect(await occupied.readAsString(), 'existing content');
     expect(await replaced.exists(), isFalse);
     expect(await File('$originalPath.recycled').exists(), isTrue);
@@ -112,17 +113,16 @@ void main() {
     expect(recycled, [originalPath]);
   }, skip: requiresEncoder);
 
-  test('lossy preview skips a damaged PNG and continues with the next image',
+  test('lossy conversion skips a damaged PNG and continues with the next image',
       () async {
     final damaged = File(p.join(nested.path, 'a-damaged.png'));
     await damaged.writeAsBytes([137, 80, 78, 71, 13, 10, 26, 10]);
     final valid = await png('b-valid.png');
-    final batch = await prepare(const WebpOptions(mode: WebpMode.lossy));
+    final batch = await convert(const WebpOptions(mode: WebpMode.lossy));
     expect(batch.items.first.status, ConversionStatus.failed);
     expect(batch.items.first.detail, contains('编码失败'));
-    expect(batch.items.last.status, ConversionStatus.ready,
+    expect(batch.items.last.status, ConversionStatus.replaced,
         reason: batch.items.last.detail);
-    await batch.apply(progress: (_, __, ___) {});
     expect(await damaged.exists(), isTrue);
     expect(await valid.exists(), isFalse);
   }, skip: requiresEncoder);
@@ -131,14 +131,57 @@ void main() {
       () async {
     final original = await png('keep.png');
     // The encoder exits with an error when given the verifier's arguments.
-    final batch = await prepare(const WebpOptions(mode: WebpMode.lossy),
+    final batch = await convert(const WebpOptions(mode: WebpMode.lossy),
         verifierOverride: executable);
     final item = batch.items.single;
     expect(item.status, ConversionStatus.failed);
     expect(item.detail, contains('校验进程异常退出'));
-    await batch.apply(progress: (_, __, ___) {});
     expect(await original.exists(), isTrue);
     expect(await item.destination.exists(), isFalse);
     expect(recycled, isEmpty);
   }, skip: requiresEncoder);
+
+  test('a file changed during conversion is preserved', () async {
+    final original = await png('changed.png');
+    final batch = await convert(
+      const WebpOptions(mode: WebpMode.lossy),
+      encoder: _ChangingEncoder(
+        original,
+        executable: executable,
+        verifierExecutable: verifier,
+      ),
+    );
+    final item = batch.items.single;
+    expect(item.status, ConversionStatus.failed);
+    expect(item.detail, contains('原图已变更'));
+    expect(await original.readAsString(), 'changed during conversion');
+    expect(await item.destination.exists(), isFalse);
+    expect(recycled, isEmpty);
+  }, skip: requiresEncoder);
+
+  test('stopping keeps completed replacements and leaves remaining files alone',
+      () async {
+    final first = await png('a.png');
+    final second = await png('b.png');
+    final batch = await convert(const WebpOptions(mode: WebpMode.lossy),
+        stopAfterFirstReplacement: true);
+
+    expect(batch.items.single.status, ConversionStatus.replaced);
+    expect(await first.exists(), isFalse);
+    expect(await second.exists(), isTrue);
+    expect(await File(p.setExtension(second.path, '.webp')).exists(), isFalse);
+  }, skip: requiresEncoder);
+}
+
+class _ChangingEncoder extends WebpEncoder {
+  const _ChangingEncoder(this.original,
+      {super.executable, super.verifierExecutable});
+
+  final File original;
+
+  @override
+  Future<void> encode(File source, File output, WebpOptions options) async {
+    await super.encode(source, output, options);
+    await original.writeAsString('changed during conversion');
+  }
 }

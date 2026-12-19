@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -24,45 +23,29 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   WebpMode _mode = WebpMode.lossless;
   int _quality = 90;
   bool _maximumCompression = false;
-  bool _busy = false;
-  bool _scanning = false;
+  bool _selectingFolder = false;
+  bool _converting = false;
   bool _cancel = false;
-  bool _applied = false;
   int _done = 0;
   int? _total;
   String? _currentPath;
   ConversionBatch? _batch;
 
-  @override
-  void dispose() {
-    final batch = _batch;
-    if (batch != null) unawaited(batch.dispose());
-    super.dispose();
-  }
-
-  void _resetPreview() {
-    final batch = _batch;
-    _batch = null;
-    _applied = false;
-    if (batch != null) unawaited(batch.dispose());
-  }
+  bool get _busy => _selectingFolder || _converting;
 
   Future<void> _addFolder() async {
-    setState(() => _busy = true);
+    setState(() => _selectingFolder = true);
     try {
       final folder =
           await FilePicker.getDirectoryPath(dialogTitle: '选择要转换的文件夹');
       if (folder == null || !mounted) return;
       final resolved = await Directory(folder).resolveSymbolicLinks();
       if (!mounted || _roots.contains(resolved)) return;
-      setState(() {
-        _roots.add(resolved);
-        _resetPreview();
-      });
+      setState(() => _roots.add(resolved));
     } on Exception {
       if (mounted) _message('无法打开此文件夹');
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) setState(() => _selectingFolder = false);
     }
   }
 
@@ -80,11 +63,11 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
     });
   }
 
-  Future<void> _prepare() async {
+  Future<void> _convert() async {
+    if (_busy || _roots.isEmpty) return;
     setState(() {
-      _resetPreview();
-      _busy = true;
-      _scanning = true;
+      _batch = null;
+      _converting = true;
       _cancel = false;
       _done = 0;
       _total = null;
@@ -99,69 +82,27 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
       encoder: const WebpEncoder(),
       recycle: (path) => _filesChannel.invokeMethod<void>('recycle', path),
     );
+    var showResults = true;
     try {
-      await batch.prepare(
+      await batch.run(
         _roots,
         cancelled: () => _cancel || !mounted,
         progress: _updateProgress,
       );
-      if (mounted && !_cancel) setState(() => _batch = batch);
     } on Exception catch (error) {
+      showResults = batch.items.isNotEmpty || batch.scanErrors.isNotEmpty;
       if (mounted) {
-        _message(error is FormatException ? error.message : '无法创建转换预览');
+        _message(error is FormatException ? error.message : '无法完成转换');
       }
-    } finally {
-      if (!identical(_batch, batch)) await batch.dispose();
-      if (mounted) {
-        setState(() {
-          _busy = false;
-          _scanning = false;
-        });
-      }
-    }
-  }
-
-  Future<void> _apply(int count) async {
-    final batch = _batch!;
-    final lossy = batch.options.mode == WebpMode.lossy;
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text('替换 $count 张图片？'),
-        content: Text(
-          lossy
-              ? '将以画质 ${batch.options.quality} 生成同名 WebP。有损转换会改变像素，写入并校验成功后，原图将移到回收站。'
-              : '将生成同名 WebP，校验成功后把原图移到回收站。',
-        ),
-        actions: [
-          TextButton(
-              onPressed: () => Navigator.pop(context, false),
-              child: const Text('取消')),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('确认替换'),
-          ),
-        ],
-      ),
-    );
-    if (!mounted || confirmed != true) return;
-    setState(() {
-      _busy = true;
-      _done = 0;
-      _total = count;
-      _currentPath = null;
-    });
-    try {
-      await batch.apply(progress: _updateProgress);
-      widget.onOutput?.call(batch.items.where((item) =>
-          item.status == ConversionStatus.replaced ||
-          item.status == ConversionStatus.originalKept));
     } finally {
       if (mounted) {
         setState(() {
-          _busy = false;
-          _applied = true;
+          _batch = showResults ? batch : null;
+          _converting = false;
         });
+        widget.onOutput?.call(batch.items.where((item) =>
+            item.status == ConversionStatus.replaced ||
+            item.status == ConversionStatus.originalKept));
       }
     }
   }
@@ -170,16 +111,15 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   Widget build(BuildContext context) {
     final batch = _batch;
     final entries = batch?.items ?? const <ConversionItem>[];
-    final ready =
-        entries.where((item) => item.status == ConversionStatus.ready).toList();
     final replaced = entries
         .where((item) => item.status == ConversionStatus.replaced)
         .toList();
     final originalsKept = entries
         .where((item) => item.status == ConversionStatus.originalKept)
         .length;
-    final savings = (_applied ? replaced : ready)
-        .fold<int>(0, (sum, item) => sum + item.savings);
+    final skipped = entries.length - replaced.length - originalsKept;
+    final unprocessed = (_total ?? 0) - entries.length;
+    final savings = replaced.fold<int>(0, (sum, item) => sum + item.savings);
     final supported = Platform.isWindows || Platform.isMacOS;
 
     return PopScope(
@@ -223,10 +163,8 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                     tooltip: '移除文件夹',
                                     onPressed: _busy
                                         ? null
-                                        : () => setState(() {
-                                              _roots.remove(root);
-                                              _resetPreview();
-                                            }),
+                                        : () =>
+                                            setState(() => _roots.remove(root)),
                                     icon: const Icon(Icons.close),
                                   ),
                                 ),
@@ -248,10 +186,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                     ? null
                                     : (mode) {
                                         if (mode == null) return;
-                                        setState(() {
-                                          _mode = mode;
-                                          _resetPreview();
-                                        });
+                                        setState(() => _mode = mode);
                                       },
                               ),
                               if (_mode == WebpMode.lossless) ...[
@@ -261,10 +196,8 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                   value: _maximumCompression,
                                   onChanged: _busy
                                       ? null
-                                      : (value) => setState(() {
-                                            _maximumCompression = value!;
-                                            _resetPreview();
-                                          }),
+                                      : (value) => setState(
+                                          () => _maximumCompression = value!),
                                 ),
                               ] else ...[
                                 Padding(
@@ -279,25 +212,24 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                   label: '$_quality',
                                   onChanged: _busy
                                       ? null
-                                      : (value) => setState(() {
-                                            _quality = value.round();
-                                            _resetPreview();
-                                          }),
+                                      : (value) => setState(
+                                          () => _quality = value.round()),
                                 ),
                                 const Text('有损转换会改变像素。'),
                               ],
                               const Text('校验通过且文件更小才替换，原图移入回收站。'),
                               const SizedBox(height: 12),
-                              if (batch != null && !_busy) ...[
-                                Text(_applied
-                                    ? '已替换 ${replaced.length} 张 · 跳过 ${entries.length - replaced.length - originalsKept} 张'
-                                    : '扫描到 ${entries.length} 张 · 可替换 ${ready.length} 张 · 跳过 ${entries.length - ready.length} 张'),
-                                if (_applied && originalsKept > 0)
+                              if (batch != null) ...[
+                                Text([
+                                  if (_cancel) '已停止',
+                                  '已替换 ${replaced.length} 张',
+                                  '跳过 $skipped 张',
+                                  if (unprocessed > 0) '未处理 $unprocessed 张',
+                                ].join(' · ')),
+                                if (originalsKept > 0)
                                   Text('$originalsKept 张未能移到回收站，两份文件均保留。'),
-                                if (_applied && savings > 0)
+                                if (savings > 0)
                                   Text('原目录文件体积减少 ${_size(savings)}'),
-                                if (!_applied && savings > 0)
-                                  Text('预计减少 ${_size(savings)}'),
                                 for (final path in batch.scanErrors)
                                   Text('无法扫描 $path'),
                               ],
@@ -325,7 +257,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                         ],
                       ),
                     ),
-                    if (_busy && (_scanning || _total != null))
+                    if (_converting)
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 16),
                         child: Column(
@@ -333,7 +265,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                           children: [
                             Text(_total == null
                                 ? '正在扫描子文件夹…'
-                                : '${_scanning ? '正在试转' : '正在写入'} $_done / $_total'),
+                                : '正在转换 $_done / $_total'),
                             if (_currentPath case final path?)
                               Tooltip(
                                 message: path,
@@ -352,32 +284,18 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                       ),
                     Padding(
                       padding: const EdgeInsets.all(16),
-                      child: Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        children: [
-                          if (_scanning)
-                            OutlinedButton(
+                      child: _converting
+                          ? OutlinedButton(
                               onPressed: _cancel
                                   ? null
                                   : () => setState(() => _cancel = true),
-                              child: Text(_cancel ? '正在取消…' : '取消预览'),
+                              child: Text(_cancel ? '正在停止…' : '停止转换'),
                             )
-                          else
-                            OutlinedButton(
+                          : FilledButton(
                               onPressed:
-                                  _busy || _roots.isEmpty ? null : _prepare,
-                              child: const Text('扫描并预览'),
+                                  _busy || _roots.isEmpty ? null : _convert,
+                              child: const Text('开始转换并替换'),
                             ),
-                          if (batch != null && !_applied)
-                            FilledButton(
-                              onPressed: _busy || ready.isEmpty
-                                  ? null
-                                  : () => _apply(ready.length),
-                              child: const Text('替换原图'),
-                            ),
-                        ],
-                      ),
                     ),
                   ],
                 ),
@@ -388,7 +306,6 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
 }
 
 String _status(ConversionStatus status) => switch (status) {
-      ConversionStatus.ready => '可转换',
       ConversionStatus.notSmaller => '体积未减小',
       ConversionStatus.conflict => '同名冲突',
       ConversionStatus.failed => '已跳过',
