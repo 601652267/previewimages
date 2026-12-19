@@ -49,7 +49,7 @@ class ConversionBatch {
   Future<void> prepare(
     Iterable<String> roots, {
     required bool Function() cancelled,
-    required void Function(int done, int? total) progress,
+    required void Function(int done, int total, String? path) progress,
   }) async {
     await encoder.checkAvailable();
     final pending = roots.toList();
@@ -85,8 +85,8 @@ class ConversionBatch {
     }
     _temporary = await Directory.systemTemp.createTemp('previewimages-webp-');
     for (var index = 0; index < items.length && !cancelled(); index++) {
-      progress(index, items.length);
       final item = items[index];
+      progress(index, items.length, item.source.path);
       if (destinations[_key(item.destination.path)]! > 1) {
         item.status = ConversionStatus.conflict;
         item.detail = '多个原图对应同一个 WebP 文件名';
@@ -94,7 +94,7 @@ class ConversionBatch {
       }
       await _prepareItem(item, index);
     }
-    if (!cancelled()) progress(items.length, items.length);
+    if (!cancelled()) progress(items.length, items.length, null);
   }
 
   Future<void> _prepareItem(ConversionItem item, int index) async {
@@ -131,14 +131,16 @@ class ConversionBatch {
   }
 
   Future<void> apply(
-      {required void Function(int done, int total) progress}) async {
+      {required void Function(int done, int total, String? path)
+          progress}) async {
     final ready =
         items.where((item) => item.status == ConversionStatus.ready).toList();
     for (var index = 0; index < ready.length; index++) {
-      progress(index, ready.length);
-      await _applyItem(ready[index]);
+      final item = ready[index];
+      progress(index, ready.length, item.source.path);
+      await _applyItem(item);
     }
-    progress(ready.length, ready.length);
+    progress(ready.length, ready.length, null);
   }
 
   Future<void> _applyItem(ConversionItem item) async {
@@ -152,9 +154,18 @@ class ConversionBatch {
       // Exclusive creation also protects against a competing conversion process.
       await item.destination.create(exclusive: true);
       try {
-        final bytes = await item._converted!.readAsBytes();
-        await item.destination.writeAsBytes(bytes, flush: true);
-        if (await _digest(item.destination) != sha256.convert(bytes)) {
+        final converted = item._converted!;
+        final expectedDigest = await _digest(converted);
+        final output = await item.destination.open(mode: FileMode.write);
+        try {
+          await for (final bytes in converted.openRead()) {
+            await output.writeFrom(bytes);
+          }
+          await output.flush();
+        } finally {
+          await output.close();
+        }
+        if (await _digest(item.destination) != expectedDigest) {
           throw const FormatException('输出文件校验失败');
         }
       } on Exception {
@@ -168,8 +179,7 @@ class ConversionBatch {
         item.status = ConversionStatus.replaced;
       } on Exception catch (error) {
         item.status = ConversionStatus.originalKept;
-        item.detail =
-            error is FormatException ? error.message : '无法将原图移到回收站';
+        item.detail = error is FormatException ? error.message : '无法将原图移到回收站';
       }
     } on Exception catch (error) {
       item.status = ConversionStatus.failed;

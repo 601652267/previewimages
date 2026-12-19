@@ -8,6 +8,10 @@ import 'package:previewimages/features/conversion/webp_encoder.dart';
 
 void main() {
   final executable = Platform.environment['PREVIEWIMAGES_TEST_CWEBP'];
+  final verifier = Platform.environment['PREVIEWIMAGES_TEST_WEBP_VERIFIER'];
+  final requiresEncoder = executable == null
+      ? 'Set PREVIEWIMAGES_TEST_CWEBP to run the encoder integration'
+      : false;
   late Directory root;
   late Directory nested;
   late List<String> recycled;
@@ -34,10 +38,13 @@ void main() {
         .writeAsBytes(image.encodePng(pixels, level: tiny ? 6 : 0));
   }
 
-  Future<ConversionBatch> prepare(WebpOptions options) async {
+  Future<ConversionBatch> prepare(WebpOptions options,
+      {String? verifierOverride}) async {
     final batch = ConversionBatch(
       options: options,
-      encoder: WebpEncoder(executable: executable),
+      encoder: WebpEncoder(
+          executable: executable,
+          verifierExecutable: verifierOverride ?? verifier),
       recycle: (path) async {
         recycled.add(path);
         await File(path).rename('$path.recycled');
@@ -45,7 +52,7 @@ void main() {
     );
     addTearDown(batch.dispose);
     await batch.prepare([root.path, nested.path],
-        cancelled: () => false, progress: (_, __) {});
+        cancelled: () => false, progress: (_, __, ___) {});
     return batch;
   }
 
@@ -63,7 +70,7 @@ void main() {
     expect(await item.destination.exists(), isFalse);
     expect(recycled, isEmpty);
 
-    await batch.apply(progress: (_, __) {});
+    await batch.apply(progress: (_, __, ___) {});
 
     expect(item.status, ConversionStatus.replaced, reason: item.detail);
     expect(recycled, [originalPath]);
@@ -71,10 +78,7 @@ void main() {
     final output = image.decodeWebP(await item.destination.readAsBytes())!;
     expect(output.getBytes(order: image.ChannelOrder.rgba),
         originalImage.getBytes(order: image.ChannelOrder.rgba));
-  },
-      skip: executable == null
-          ? 'Set PREVIEWIMAGES_TEST_CWEBP to run the encoder integration'
-          : false);
+  }, skip: requiresEncoder);
 
   test(
       'lossy replacement recycles only eligible originals after saving the WebP',
@@ -90,7 +94,7 @@ void main() {
     expect(await replaced.exists(), isTrue);
     expect(await webp.exists(), isFalse);
     await changed.writeAsString('changed after preview');
-    await batch.apply(progress: (_, __) {});
+    await batch.apply(progress: (_, __, ___) {});
 
     final results = {
       for (final item in batch.items) p.basename(item.source.path): item
@@ -106,8 +110,35 @@ void main() {
     expect(image.decodeWebP(await webp.readAsBytes()), isNotNull);
     expect(await conflict.exists(), isTrue);
     expect(recycled, [originalPath]);
-  },
-      skip: executable == null
-          ? 'Set PREVIEWIMAGES_TEST_CWEBP to run the encoder integration'
-          : false);
+  }, skip: requiresEncoder);
+
+  test('lossy preview skips a damaged PNG and continues with the next image',
+      () async {
+    final damaged = File(p.join(nested.path, 'a-damaged.png'));
+    await damaged.writeAsBytes([137, 80, 78, 71, 13, 10, 26, 10]);
+    final valid = await png('b-valid.png');
+    final batch = await prepare(const WebpOptions(mode: WebpMode.lossy));
+    expect(batch.items.first.status, ConversionStatus.failed);
+    expect(batch.items.first.detail, contains('编码失败'));
+    expect(batch.items.last.status, ConversionStatus.ready,
+        reason: batch.items.last.detail);
+    await batch.apply(progress: (_, __, ___) {});
+    expect(await damaged.exists(), isTrue);
+    expect(await valid.exists(), isFalse);
+  }, skip: requiresEncoder);
+
+  test('unexpected verifier exit skips the file and keeps the original',
+      () async {
+    final original = await png('keep.png');
+    // The encoder exits with an error when given the verifier's arguments.
+    final batch = await prepare(const WebpOptions(mode: WebpMode.lossy),
+        verifierOverride: executable);
+    final item = batch.items.single;
+    expect(item.status, ConversionStatus.failed);
+    expect(item.detail, contains('校验进程异常退出'));
+    await batch.apply(progress: (_, __, ___) {});
+    expect(await original.exists(), isTrue);
+    expect(await item.destination.exists(), isFalse);
+    expect(recycled, isEmpty);
+  }, skip: requiresEncoder);
 }

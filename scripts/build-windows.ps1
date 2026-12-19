@@ -40,6 +40,7 @@ if ([string]::IsNullOrWhiteSpace($visualStudioPath)) {
 
 $webpTemp = Join-Path ([System.IO.Path]::GetTempPath()) ("previewimages-webp-" + [guid]::NewGuid())
 $previousCwebp = $env:PREVIEWIMAGES_TEST_CWEBP
+$previousVerifier = $env:PREVIEWIMAGES_TEST_WEBP_VERIFIER
 Push-Location $projectRoot
 try {
     # On a fresh SDK, the first command also bootstraps the Flutter tool and
@@ -63,7 +64,14 @@ try {
     Expand-Archive -LiteralPath $webpZip -DestinationPath $webpTemp
     $webpRoot = Join-Path $webpTemp 'libwebp-1.6.0-windows-x64'
     $webpEncoder = Join-Path $webpRoot 'bin\cwebp.exe'
+    $webpVerifier = Join-Path $webpTemp 'webp-verifier.exe'
+    $dartPath = Join-Path (Split-Path -Parent $flutterPath) 'dart.bat'
+    & $dartPath compile exe --output $webpVerifier .\scripts\webp_verifier.dart
+    if ($LASTEXITCODE -ne 0) {
+        throw 'Unable to compile the WebP verification tool.'
+    }
     $env:PREVIEWIMAGES_TEST_CWEBP = $webpEncoder
+    $env:PREVIEWIMAGES_TEST_WEBP_VERIFIER = $webpVerifier
     Invoke-Flutter -FlutterArguments @('test', '--no-pub')
     Invoke-Flutter -FlutterArguments @('build', 'windows', '--release', '--no-pub')
 
@@ -89,6 +97,7 @@ try {
     $webpDirectory = Join-Path $packageDirectory 'webp'
     New-Item -ItemType Directory -Path $webpDirectory | Out-Null
     Copy-Item -LiteralPath $webpEncoder -Destination $webpDirectory
+    Copy-Item -LiteralPath $webpVerifier -Destination $webpDirectory
     Get-VerifiedWebpFile 'https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/COPYING' (Join-Path $webpDirectory 'COPYING') '5aec868f669e384a22372a4e8a1a6cd7d44c64cd451f960ca69cc170d1e13acf'
     Get-VerifiedWebpFile 'https://raw.githubusercontent.com/webmproject/libwebp/v1.6.0/PATENTS' (Join-Path $webpDirectory 'PATENTS') 'cc3273e0694ea5896145e0677699b53471b03ea43021ddc50e7923fbb9f5023c'
 
@@ -138,6 +147,7 @@ Your image folders must remain accessible.
     Write-Host "Executable: $(Join-Path $packageDirectory 'previewimages.exe')"
 } finally {
     $env:PREVIEWIMAGES_TEST_CWEBP = $previousCwebp
+    $env:PREVIEWIMAGES_TEST_WEBP_VERIFIER = $previousVerifier
     if (Test-Path -LiteralPath $webpTemp) {
         Remove-Item -LiteralPath $webpTemp -Recurse -Force
     }

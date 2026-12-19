@@ -30,6 +30,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   bool _applied = false;
   int _done = 0;
   int? _total;
+  String? _currentPath;
   ConversionBatch? _batch;
 
   @override
@@ -70,11 +71,12 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
         .showSnackBar(SnackBar(content: Text(message)));
   }
 
-  void _updateProgress(int done, int? total) {
+  void _updateProgress(int done, int total, String? path) {
     if (!mounted) return;
     setState(() {
       _done = done;
       _total = total;
+      _currentPath = path;
     });
   }
 
@@ -86,6 +88,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
       _cancel = false;
       _done = 0;
       _total = null;
+      _currentPath = null;
     });
     final batch = ConversionBatch(
       options: WebpOptions(
@@ -146,6 +149,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
       _busy = true;
       _done = 0;
       _total = count;
+      _currentPath = null;
     });
     try {
       await batch.apply(progress: _updateProgress);
@@ -330,6 +334,15 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                             Text(_total == null
                                 ? '正在扫描子文件夹…'
                                 : '${_scanning ? '正在试转' : '正在写入'} $_done / $_total'),
+                            if (_currentPath case final path?)
+                              Tooltip(
+                                message: path,
+                                child: Text(
+                                  p.basename(path),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                              ),
                             LinearProgressIndicator(
                                 value: _total == null || _total == 0
                                     ? null
