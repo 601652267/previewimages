@@ -175,7 +175,7 @@ void main() {
     final valid = await png('b-valid.png');
     final batch = await convert(const WebpOptions(mode: WebpMode.lossy));
     expect(batch.items.first.status, ConversionStatus.failed);
-    expect(batch.canShutDown, isFalse);
+    expect(batch.canShutDown, isTrue);
     expect(batch.items.first.detail, contains('编码失败'));
     expect(batch.items.last.status, ConversionStatus.replaced,
         reason: batch.items.last.detail);
@@ -250,7 +250,7 @@ void main() {
       ConversionStatus.recycleUnconfirmed,
       ConversionStatus.replaced,
     ]);
-    expect(batch.canShutDown, isFalse);
+    expect(batch.canShutDown, isTrue);
     expect(batch.items.take(2).map((item) => item.detail),
         everyElement(contains('回收站进程异常退出')));
     for (final item in batch.items) {

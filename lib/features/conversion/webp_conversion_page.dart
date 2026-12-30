@@ -6,14 +6,20 @@ import 'package:path/path.dart' as p;
 
 import 'conversion_batch.dart';
 import 'conversion_diagnostics.dart';
+import 'conversion_failure_log.dart';
 import 'conversion_shutdown.dart';
 import 'original_recycler.dart';
 import 'webp_encoder.dart';
 
 class WebpConversionPage extends StatefulWidget {
-  const WebpConversionPage({super.key, this.onOutput});
+  const WebpConversionPage({
+    super.key,
+    this.onOutput,
+    this.failureLog = const ConversionFailureLog(),
+  });
 
   final void Function(Iterable<ConversionItem>)? onOutput;
+  final ConversionFailureLog failureLog;
 
   @override
   State<WebpConversionPage> createState() => _WebpConversionPageState();
@@ -30,6 +36,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   bool _recordDiagnostics = false;
   bool _shutdownAfterConversion = false;
   bool _selectingFolder = false;
+  bool _readingReports = true;
   bool _converting = false;
   bool _cancel = false;
   int _done = 0;
@@ -37,7 +44,65 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   String? _currentPath;
   ConversionBatch? _batch;
 
-  bool get _busy => _selectingFolder || _converting;
+  bool get _busy => _readingReports || _selectingFolder || _converting;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _showPreviousFailures();
+    });
+  }
+
+  Future<void> _showPreviousFailures() async {
+    final log = widget.failureLog;
+    try {
+      final files = await log.pending();
+      if (files.isEmpty) return;
+      final lines = <String>[];
+      for (final file in files) {
+        lines.addAll(await file.readAsLines());
+      }
+      if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
+      final read = await showDialog<bool>(
+        context: context,
+        barrierDismissible: false,
+        builder: (context) => AlertDialog(
+          title: Text('之前的转换有 ${lines.length} 项异常'),
+          content: SizedBox(
+            width: 540,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Flexible(
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: lines.length,
+                    separatorBuilder: (_, __) => const Divider(),
+                    itemBuilder: (_, index) => SelectableText(lines[index]),
+                  ),
+                ),
+                const SizedBox(height: 12),
+                SelectableText('日志目录：${files.first.parent.path}'),
+              ],
+            ),
+          ),
+          actions: [
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: const Text('我知道了'),
+            ),
+          ],
+        ),
+      );
+      if (read == true) await log.acknowledge(files);
+    } on Exception {
+      if (mounted) _message('无法读取或标记转换失败日志');
+    } finally {
+      if (mounted) setState(() => _readingReports = false);
+    }
+  }
 
   int? get _minimumSourceBytes {
     final kilobytes = int.tryParse(_minimumSizeController.text, radix: 10);
@@ -96,6 +161,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
       _total = null;
       _currentPath = null;
     });
+    final failureLog = widget.failureLog;
     final batch = ConversionBatch(
       options: WebpOptions(
         mode: _mode,
@@ -108,21 +174,33 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
       diagnostics: _recordDiagnostics ? const ConversionDiagnostics() : null,
     );
     var showResults = true;
-    var shutdownRequested = false;
+    String? batchError;
     try {
       await batch.run(
         _roots,
         cancelled: () => _cancel || !mounted,
         progress: _updateProgress,
       );
-      shutdownRequested =
-          _shutdownAfterConversion && !_cancel && batch.canShutDown;
     } on Exception catch (error) {
       showResults = batch.items.isNotEmpty || batch.scanErrors.isNotEmpty;
-      if (mounted) {
-        _message(error is FormatException ? error.message : '无法完成转换');
-      }
+      batchError = error is FormatException ? error.message : '无法完成转换';
+      if (mounted) _message(batchError);
     } finally {
+      try {
+        await finishConversion(
+          batch,
+          failureLog: failureLog,
+          batchError: batchError,
+          shutdownEnabled: () =>
+              mounted && !_cancel && _shutdownAfterConversion,
+          shutdown: shutDownWindows,
+        );
+      } on Exception catch (error) {
+        if (mounted) {
+          _message(
+              error is FormatException ? error.message : '无法启动 Windows 关机程序');
+        }
+      }
       if (mounted) {
         setState(() {
           _batch = showResults ? batch : null;
@@ -130,20 +208,6 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
           _shutdownAfterConversion = false;
         });
         widget.onOutput?.call(batch.items.where((item) => item.hasOutput));
-      }
-    }
-    if (!mounted || !shutdownRequested) return;
-    final expired = await showDialog<bool>(
-      context: context,
-      builder: (_) => const ShutdownCountdown(),
-    );
-    if (!mounted || expired != true) return;
-    try {
-      await requestWindowsShutdown();
-    } on Exception catch (error) {
-      if (mounted) {
-        _message(
-            error is FormatException ? error.message : '无法启动 Windows 关机程序');
       }
     }
   }
@@ -166,6 +230,8 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
     final belowMinimum = entries
         .where((item) => item.status == ConversionStatus.belowMinimum)
         .length;
+    final failures =
+        entries.where((item) => item.status == ConversionStatus.failed).length;
     final unprocessed = (_total ?? 0) - entries.length;
     final savings = replaced.fold<int>(0, (sum, item) => sum + item.savings);
     final supported = Platform.isWindows || Platform.isMacOS;
@@ -288,12 +354,13 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                               const Text('校验通过且文件更小才替换，原图移入回收站。'),
                               if (Platform.isWindows)
                                 CheckboxListTile(
-                                  title: const Text('转换完成后关机'),
-                                  subtitle:
-                                      const Text('仅本次生效。正常完成后倒计时 60 秒，可取消。'),
+                                  title: const Text('转换完成后立即关机'),
+                                  subtitle: const Text(
+                                      '仅本次生效。单张失败会跳过并记录。关机会强制关闭其他应用，请先保存工作。'),
                                   contentPadding: EdgeInsets.zero,
                                   value: _shutdownAfterConversion,
-                                  onChanged: _selectingFolder ||
+                                  onChanged: _readingReports ||
+                                          _selectingFolder ||
                                           _cancel && _converting
                                       ? null
                                       : (value) => setState(() =>
@@ -318,6 +385,8 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                   '跳过 $skipped 张',
                                   if (unprocessed > 0) '未处理 $unprocessed 张',
                                 ].join(' · ')),
+                                if (failures > 0)
+                                  Text('$failures 张图片处理失败，已跳过并保留原图。'),
                                 if (belowMinimum > 0)
                                   Text(
                                       '$belowMinimum 张小于 ${batch.minimumSourceBytes ~/ 1000} KB，已跳过。'),

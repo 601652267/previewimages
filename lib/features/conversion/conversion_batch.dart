@@ -58,12 +58,8 @@ class ConversionBatch {
       _completed &&
       scanErrors.isEmpty &&
       items.any((item) =>
-          item.status == ConversionStatus.replaced ||
-          item.status == ConversionStatus.notSmaller) &&
-      !items.any((item) =>
-          item.status == ConversionStatus.failed ||
-          item.status == ConversionStatus.originalKept ||
-          item.status == ConversionStatus.recycleUnconfirmed);
+          item.status != ConversionStatus.belowMinimum &&
+          item.status != ConversionStatus.conflict);
 
   static const _inputExtensions = {'.png', '.jpg', '.jpeg'};
 

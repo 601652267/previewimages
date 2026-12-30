@@ -157,7 +157,8 @@ beside the executable.
 
 Convert recursively scans selected folders for static PNG and JPEG images.
 The minimum source size defaults to 300 KB. Set it to 0 to disable it.
-Optional shutdown applies to one batch with a 60-second countdown you can cancel.
+Optional immediate shutdown forces applications to close. Save your work first.
+File failures are logged and shown the next time you open Convert.
 Both modes replace verified, smaller files as they are converted and move
 originals to the Recycle Bin. Lossy conversion changes pixels.
 
