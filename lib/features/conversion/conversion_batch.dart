@@ -44,7 +44,7 @@ class ConversionBatch {
   })  : assert(minimumSourceBytes >= 0),
         _recycle = recycle;
 
-  static const defaultMinimumSourceBytes = 200000;
+  static const defaultMinimumSourceBytes = 300000;
   final WebpOptions options;
   final WebpEncoder encoder;
   final int minimumSourceBytes;
@@ -52,6 +52,19 @@ class ConversionBatch {
   final Future<void> Function(String path) _recycle;
   final items = <ConversionItem>[];
   final scanErrors = <String>[];
+  bool _completed = false;
+
+  bool get canShutDown =>
+      _completed &&
+      scanErrors.isEmpty &&
+      items.any((item) =>
+          item.status == ConversionStatus.replaced ||
+          item.status == ConversionStatus.notSmaller) &&
+      !items.any((item) =>
+          item.status == ConversionStatus.failed ||
+          item.status == ConversionStatus.originalKept ||
+          item.status == ConversionStatus.recycleUnconfirmed);
+
   static const _inputExtensions = {'.png', '.jpg', '.jpeg'};
 
   Future<void> run(
@@ -59,6 +72,7 @@ class ConversionBatch {
     required bool Function() cancelled,
     required void Function(int done, int total, String? path) progress,
   }) async {
+    _completed = false;
     final log = diagnostics;
     if (log != null) {
       await log.record('check-tools', {
@@ -128,6 +142,7 @@ class ConversionBatch {
         'total': candidates.length,
       });
     }
+    _completed = !cancelled() && items.length == candidates.length;
   }
 
   Future<List<ConversionItem>> _scan(

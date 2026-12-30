@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 
 import 'conversion_batch.dart';
 import 'conversion_diagnostics.dart';
+import 'conversion_shutdown.dart';
 import 'original_recycler.dart';
 import 'webp_encoder.dart';
 
@@ -27,6 +28,7 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
   int _quality = 90;
   bool _maximumCompression = false;
   bool _recordDiagnostics = false;
+  bool _shutdownAfterConversion = false;
   bool _selectingFolder = false;
   bool _converting = false;
   bool _cancel = false;
@@ -106,12 +108,15 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
       diagnostics: _recordDiagnostics ? const ConversionDiagnostics() : null,
     );
     var showResults = true;
+    var shutdownRequested = false;
     try {
       await batch.run(
         _roots,
         cancelled: () => _cancel || !mounted,
         progress: _updateProgress,
       );
+      shutdownRequested =
+          _shutdownAfterConversion && !_cancel && batch.canShutDown;
     } on Exception catch (error) {
       showResults = batch.items.isNotEmpty || batch.scanErrors.isNotEmpty;
       if (mounted) {
@@ -122,8 +127,23 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
         setState(() {
           _batch = showResults ? batch : null;
           _converting = false;
+          _shutdownAfterConversion = false;
         });
         widget.onOutput?.call(batch.items.where((item) => item.hasOutput));
+      }
+    }
+    if (!mounted || !shutdownRequested) return;
+    final expired = await showDialog<bool>(
+      context: context,
+      builder: (_) => const ShutdownCountdown(),
+    );
+    if (!mounted || expired != true) return;
+    try {
+      await requestWindowsShutdown();
+    } on Exception catch (error) {
+      if (mounted) {
+        _message(
+            error is FormatException ? error.message : '无法启动 Windows 关机程序');
       }
     }
   }
@@ -266,6 +286,19 @@ class _WebpConversionPageState extends State<WebpConversionPage> {
                                 ),
                               ),
                               const Text('校验通过且文件更小才替换，原图移入回收站。'),
+                              if (Platform.isWindows)
+                                CheckboxListTile(
+                                  title: const Text('转换完成后关机'),
+                                  subtitle:
+                                      const Text('仅本次生效。正常完成后倒计时 60 秒，可取消。'),
+                                  contentPadding: EdgeInsets.zero,
+                                  value: _shutdownAfterConversion,
+                                  onChanged: _selectingFolder ||
+                                          _cancel && _converting
+                                      ? null
+                                      : (value) => setState(() =>
+                                          _shutdownAfterConversion = value!),
+                                ),
                               if (Platform.isWindows)
                                 CheckboxListTile(
                                   title: const Text('记录闪退诊断'),

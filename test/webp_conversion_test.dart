@@ -74,7 +74,7 @@ void main() {
     return batch;
   }
 
-  test('the default skips images below 200 KB before encoding', () async {
+  test('the default skips images below 300 KB before encoding', () async {
     final encoder = _RecordingEncoder();
     final batch = ConversionBatch(
       options: const WebpOptions(mode: WebpMode.lossy),
@@ -83,9 +83,9 @@ void main() {
     );
     final files = [
       for (final (name, bytes) in [
-        ('a.png', 199999),
-        ('b.jpg', 200000),
-        ('c.jpeg', 200001),
+        ('a.png', 299999),
+        ('b.jpg', 300000),
+        ('c.jpeg', 300001),
       ])
         await File(p.join(nested.path, name))
             .writeAsBytes(List<int>.filled(bytes, 0)),
@@ -93,9 +93,9 @@ void main() {
     await batch
         .run([root.path], cancelled: () => false, progress: (_, __, ___) {});
 
-    expect(encoder.attemptedSizes, [200000, 200001]);
+    expect(encoder.attemptedSizes, [300000, 300001]);
     expect(batch.items.first.status, ConversionStatus.belowMinimum);
-    expect(batch.items.first.sourceBytes, 199999);
+    expect(batch.items.first.sourceBytes, 299999);
     expect(batch.items.first.outputBytes, isNull);
     for (final file in files) {
       expect(await file.exists(), isTrue);
@@ -110,6 +110,7 @@ void main() {
     final filtered = await convert(const WebpOptions(),
         encoder: encoder, minimumSourceBytes: 1000);
     expect(filtered.items.single.status, ConversionStatus.belowMinimum);
+    expect(filtered.canShutDown, isFalse);
     expect(encoder.attemptedSizes, isEmpty);
 
     await convert(const WebpOptions(), encoder: encoder, minimumSourceBytes: 0);
@@ -124,6 +125,7 @@ void main() {
     final batch = await convert(const WebpOptions(maximumCompression: true));
     final item = batch.items.single;
     expect(item.status, ConversionStatus.replaced, reason: item.detail);
+    expect(batch.canShutDown, isTrue);
     expect(item.savings, greaterThan(0));
     expect(await original.exists(), isFalse);
     expect(recycled, [originalPath]);
@@ -173,6 +175,7 @@ void main() {
     final valid = await png('b-valid.png');
     final batch = await convert(const WebpOptions(mode: WebpMode.lossy));
     expect(batch.items.first.status, ConversionStatus.failed);
+    expect(batch.canShutDown, isFalse);
     expect(batch.items.first.detail, contains('编码失败'));
     expect(batch.items.last.status, ConversionStatus.replaced,
         reason: batch.items.last.detail);
@@ -220,6 +223,7 @@ void main() {
         stopAfterFirstReplacement: true);
 
     expect(batch.items.single.status, ConversionStatus.replaced);
+    expect(batch.canShutDown, isFalse);
     expect(await first.exists(), isFalse);
     expect(await second.exists(), isTrue);
     expect(await File(p.setExtension(second.path, '.webp')).exists(), isFalse);
@@ -246,6 +250,7 @@ void main() {
       ConversionStatus.recycleUnconfirmed,
       ConversionStatus.replaced,
     ]);
+    expect(batch.canShutDown, isFalse);
     expect(batch.items.take(2).map((item) => item.detail),
         everyElement(contains('回收站进程异常退出')));
     for (final item in batch.items) {
